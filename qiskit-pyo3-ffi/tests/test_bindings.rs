@@ -33,10 +33,10 @@ fn version_string_to_hex(version: &str) -> u32 {
     let suffix = if suffix_str.is_empty() {
         // final version
         0xF0
-    } else if let Some(rc) = suffix_str.strip_prefix("rc")
-        && rc.len() == 1
-    {
+    } else if let Some(rc) = suffix_str.strip_prefix("rc").filter(|rc| rc.len() == 1) {
         0xC0 | rc.chars().next().unwrap().to_digit(10).unwrap()
+    } else if let Some(dev) = suffix_str.strip_prefix(".dev") {
+        0xA0 | dev.chars().next().expect("Invalid dev version").to_digit(10).unwrap()
     } else {
         todo!("Unsupported suffix {suffix_str}");
     };

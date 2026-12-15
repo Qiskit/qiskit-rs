@@ -13,7 +13,13 @@ description = "Raw bindings to the Qiskit C FFI accessed through the Python-spac
 
 [lib]
 name = "qiskit_pyo3_ffi"
+doctest = false  # the upstream docs cannot be tested properly because they depend on private macros
 
 [dependencies]
 pyo3.version = ">=0.22,<=0.30"
 num-complex.version = "0.4"
+
+[dev-dependencies]
+# The tests run standalone so PyO3 needs to initialize a Python interpreter
+# whenever we call Python::attach
+pyo3 = { version = ">=0.22,<=0.30", features = ["auto-initialize"] }

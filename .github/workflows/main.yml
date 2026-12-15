@@ -36,7 +36,7 @@ jobs:
       run: |
         qiskit_version=$(python -c "import tomllib; print(tomllib.load(open('qiskit/Cargo.toml','rb'))['workspace']['package']['version'])")
         pip install qiskit==$qiskit_version
-        cargo test --manifest-path qiskit-pyo3-ffi-tests/Cargo.toml
+        cargo test --manifest-path qiskit-pyo3-ffi/Cargo.toml
     - name: Build docs
       run: cargo doc --all-features --workspace
     - name: upload docs build
