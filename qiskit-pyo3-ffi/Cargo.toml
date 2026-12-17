@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "Apache-2.0"
+readme = "README.md"
 homepage = "https://www.ibm.com/quantum/qiskit"
 repository = "https://github.com/Qiskit/qiskit-rs"
 description = "Raw bindings to the Qiskit C FFI accessed through the Python-space 'qiskit' package"
+keywords = ["quantum", "quantum-computing", "qiskit", "python", "c"]
 
 # Forcibly exclude this from any containing workspace.
 [workspace]
