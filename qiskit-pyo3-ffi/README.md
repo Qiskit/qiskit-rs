@@ -14,30 +14,37 @@ qiskit-pyo3-ffi = "0.1"
 ```
 and then
 ```rust
-use qiskit_pyo3_ffi;
+use qiskit_pyo3_ffi as ffi;
 ```
 
 Notably, the converter functions to pass Qiskit objects across the C-Python boundary,
-such as `qk_circuit_from_python` are available. These allow to interact with the Python objects
+such as `qk_circuit_borrow_from_python` are available. These allow to interact with the Python objects
 in Rust, or construct them in Rust and pass them back to Python.
 
 ## Versioning
 
+> **Note:** The current Qiskit version of this package is v2.6.2.
+> The defined functions are specified by the local Qiskit C API version, which can
+> be queried by [`qk_api_version`](https://quantum.cloud.ibm.com/docs/en/api/qiskit-c/version#qk_api_version),
+> see below for an example.
+
 Releases of `qiskit-pyo3-ffi` are not directly coupled to a release of [Qiskit](https://github.com/Qiskit/qiskit).
-The version of the Qiskit C API exposed can be queried by [`qk_api_version`](https://quantum.cloud.ibm.com/docs/en/api/qiskit-c/version#qk_api_version),
-see below for an example.
+Further, only definitions can be definitions can be used that are available in the local `qiskit` package. 
+It is undefined behavior to attempt and use definitions that are 
+available in the `qiskit-pyo3-ffi` crate which do not exist in the local `qiskit` version.
 
 ## Examples 
 
 For example:
 ```rust
+use pyo3::intern;
 use pyo3::prelude::*;  // to expose the functions to Python
 use qiskit_pyo3_ffi as ffi;
 
 #[pyfunction]
-fn inspect_circuit(circuit: Bound<PyAny>) {
+fn inspect_circuit(circuit: Bound<PyAny>) -> PyResult<()> {
     // Check the Qiskit version
-    println!("Qiskit version: {:?}", ffi::qk_api_version());
+    println!("Qiskit version: {:#x}", unsafe { ffi::qk_api_version() });
 
     // First, we obtain the inner CircuitData object, which corresponds to QkCircuit in C
     let py = circuit.py();
@@ -51,12 +58,13 @@ fn inspect_circuit(circuit: Bound<PyAny>) {
     let num_qubits = unsafe { ffi::qk_circuit_num_qubits(circuit_ptr) };
     let num_clbits = unsafe { ffi::qk_circuit_num_clbits(circuit_ptr) };
     println!("Num qubits: {num_qubits} Num classical bits: {num_clbits}");
+    Ok(())
 }
 
 #[pyfunction]
 fn build_circuit<'py>(py: Python<'py>) -> Bound<'py, PyAny> {
     // Construct a Bell state and measure the second qubit
-    let circuit = ffi::qk_circuit_new(2, 1);
+    let circuit = unsafe { ffi::qk_circuit_new(2, 1) };
     let q0 = vec![0];
     let q01 = vec![0, 1];
     unsafe { ffi::qk_circuit_gate(circuit, ffi::QkGate::H, q0.as_ptr(), std::ptr::null()) };
@@ -64,7 +72,7 @@ fn build_circuit<'py>(py: Python<'py>) -> Bound<'py, PyAny> {
     unsafe { ffi::qk_circuit_measure(circuit, 1, 0) };
 
     // Convert the QkCircuit to a Python QuantumCircuit, and return it as Bound<PyAny>
-    let pyobj = unsafe { ffi::qk_circuit_to_python_full(qc) };
+    let pyobj = unsafe { ffi::qk_circuit_to_python_full(circuit) };
     unsafe { Bound::from_owned_ptr(py, pyobj) }
 }
 ```
