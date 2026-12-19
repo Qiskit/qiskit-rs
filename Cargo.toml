@@ -26,3 +26,4 @@ doctest = true
 
 [dependencies]
 qiskit-sys = { path = "qiskit-sys", version="2.4.0" }
+thiserror = "2.0"

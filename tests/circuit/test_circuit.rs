@@ -15,16 +15,56 @@ use std::f64::consts::FRAC_PI_2;
 use qiskit_rs::{QiskitError, QuantumCircuit};
 use qiskit_sys::qk_param_as_real;
 
+type SingleQubitGate = fn(&mut QuantumCircuit, u32) -> Result<(), QiskitError>;
+type TwoQubitGate = fn(&mut QuantumCircuit, u32, u32) -> Result<(), QiskitError>;
+type SingleParamGate = fn(&mut QuantumCircuit, f64, u32) -> Result<(), QiskitError>;
+type TwoQubitParamGate = fn(&mut QuantumCircuit, f64, u32, u32) -> Result<(), QiskitError>;
+
+const SINGLE_QUBIT_GATES: &[SingleQubitGate] = &[
+    QuantumCircuit::id,
+    QuantumCircuit::x,
+    QuantumCircuit::y,
+    QuantumCircuit::z,
+    QuantumCircuit::h,
+    QuantumCircuit::s,
+    QuantumCircuit::sx,
+    QuantumCircuit::sdg,
+    QuantumCircuit::sxdg,
+    QuantumCircuit::t,
+    QuantumCircuit::tdg,
+];
+
+const TWO_QUBIT_GATES: &[TwoQubitGate] = &[
+    QuantumCircuit::dcx,
+    QuantumCircuit::ecr,
+    QuantumCircuit::iswap,
+    QuantumCircuit::cx,
+];
+
+const SINGLE_PARAM_GATES: &[SingleParamGate] = &[
+    QuantumCircuit::p,
+    QuantumCircuit::rx,
+    QuantumCircuit::ry,
+    QuantumCircuit::rz,
+];
+
+const TWO_QUBIT_PARAM_GATES: &[TwoQubitParamGate] = &[
+    QuantumCircuit::rxx,
+    QuantumCircuit::ryy,
+    QuantumCircuit::rzz,
+    QuantumCircuit::rzx,
+];
+
 #[test]
 fn test_ghz() {
     let num_qubits = 10;
     let mut qc = QuantumCircuit::new(num_qubits, num_qubits);
-    qc.h(0);
+    qc.h(0).unwrap();
     for i in 0..(num_qubits - 1) {
-        qc.cx(i, i + 1);
+        qc.cx(i, i + 1).unwrap();
     }
     for i in 0..num_qubits {
-        qc.measure(i, i);
+        qc.measure(i, i).unwrap();
     }
     assert_eq!(qc.num_qubits(), num_qubits);
     assert_eq!(qc.num_clbits(), num_qubits);
@@ -33,12 +73,12 @@ fn test_ghz() {
 #[test]
 fn test_circuit_instructions() {
     let mut qc = QuantumCircuit::new(100, 100);
-    qc.rz(FRAC_PI_2, 0);
-    qc.sx(0);
-    qc.rz(FRAC_PI_2, 0);
+    qc.rz(FRAC_PI_2, 0).unwrap();
+    qc.sx(0).unwrap();
+    qc.rz(FRAC_PI_2, 0).unwrap();
     for target in 1..100u32 {
-        qc.cx(0, target);
-        qc.measure(target, target);
+        qc.cx(0, target).unwrap();
+        qc.measure(target, target).unwrap();
     }
     let res = qc.instructions();
     let mut target: u32 = 1;
@@ -74,125 +114,168 @@ fn test_circuit_instructions() {
 }
 
 #[test]
-fn test_too_few_qubits_0() {
+fn gates_reject_qubits_outside_an_empty_circuit() {
+    let expected = Err(QiskitError::QubitOutOfRange {
+        qubit: 0,
+        num_qubits: 0,
+    });
     let mut qc = QuantumCircuit::new(0, 0);
-    assert_eq!(qc.id(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.x(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.y(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.z(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.h(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.s(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sx(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sdg(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sxdg(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.t(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.tdg(0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.u(1., 1., 1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rx(1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ry(1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rz(1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.p(1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.r(1., 1., 0), QiskitError::MismatchedQubits);
-    assert_eq!(qc.dcx(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ecr(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.iswap(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rxx(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ryy(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzz(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzx(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.cx(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rccx(0, 1, 2), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rcccx(0, 1, 2, 3), QiskitError::MismatchedQubits);
+    for gate in SINGLE_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, 0), expected);
+    }
+    for gate in TWO_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, 0, 1), expected);
+    }
+    for gate in SINGLE_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, 0), expected);
+    }
+    for gate in TWO_QUBIT_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, 0, 1), expected);
+    }
+    assert_eq!(qc.u(1.0, 1.0, 1.0, 0), expected);
+    assert_eq!(qc.r(1.0, 1.0, 0), expected);
+    assert_eq!(qc.rccx(0, 1, 2), expected);
+    assert_eq!(qc.rcccx(0, 1, 2, 3), expected);
 }
 
 #[test]
-fn test_too_few_qubits_1() {
+fn single_qubit_gates_need_one_qubit() {
     let mut qc = QuantumCircuit::new(1, 1);
-    assert_eq!(qc.id(0), QiskitError::Success);
-    assert_eq!(qc.x(0), QiskitError::Success);
-    assert_eq!(qc.y(0), QiskitError::Success);
-    assert_eq!(qc.z(0), QiskitError::Success);
-    assert_eq!(qc.h(0), QiskitError::Success);
-    assert_eq!(qc.s(0), QiskitError::Success);
-    assert_eq!(qc.sx(0), QiskitError::Success);
-    assert_eq!(qc.sdg(0), QiskitError::Success);
-    assert_eq!(qc.sxdg(0), QiskitError::Success);
-    assert_eq!(qc.t(0), QiskitError::Success);
-    assert_eq!(qc.tdg(0), QiskitError::Success);
-    assert_eq!(qc.u(1., 1., 1., 0), QiskitError::Success);
-    assert_eq!(qc.rx(1., 0), QiskitError::Success);
-    assert_eq!(qc.ry(1., 0), QiskitError::Success);
-    assert_eq!(qc.rz(1., 0), QiskitError::Success);
-    assert_eq!(qc.p(1., 0), QiskitError::Success);
-    assert_eq!(qc.r(1., 1., 0), QiskitError::Success);
-    assert_eq!(qc.dcx(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ecr(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.iswap(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rxx(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ryy(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzz(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzx(1., 0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.cx(0, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rccx(0, 1, 2), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rcccx(0, 1, 2, 3), QiskitError::MismatchedQubits);
+    for gate in SINGLE_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, 0), Ok(()));
+    }
+    for gate in SINGLE_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, 0), Ok(()));
+    }
+    assert_eq!(qc.u(1.0, 1.0, 1.0, 0), Ok(()));
+    assert_eq!(qc.r(1.0, 1.0, 0), Ok(()));
 }
 
 #[test]
-fn test_too_few_qubits_2() {
+fn two_qubit_gates_need_two_qubits() {
+    let mut qc = QuantumCircuit::new(1, 1);
+    let expected = Err(QiskitError::QubitOutOfRange {
+        qubit: 1,
+        num_qubits: 1,
+    });
+    for gate in TWO_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, 0, 1), expected);
+    }
+    for gate in TWO_QUBIT_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, 0, 1), expected);
+    }
+
     let mut qc = QuantumCircuit::new(2, 2);
-    assert_eq!(qc.dcx(0, 1), QiskitError::Success);
-    assert_eq!(qc.ecr(0, 1), QiskitError::Success);
-    assert_eq!(qc.iswap(0, 1), QiskitError::Success);
-    assert_eq!(qc.rxx(1., 0, 1), QiskitError::Success);
-    assert_eq!(qc.ryy(1., 0, 1), QiskitError::Success);
-    assert_eq!(qc.rzz(1., 0, 1), QiskitError::Success);
-    assert_eq!(qc.rzx(1., 0, 1), QiskitError::Success);
-    assert_eq!(qc.cx(0, 1), QiskitError::Success);
-    assert_eq!(qc.rccx(0, 1, 2), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rcccx(0, 1, 2, 3), QiskitError::MismatchedQubits);
+    for gate in TWO_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, 0, 1), Ok(()));
+    }
+    for gate in TWO_QUBIT_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, 0, 1), Ok(()));
+    }
 }
 
 #[test]
-fn test_too_few_qubits_3() {
+fn rccx_and_rcccx_need_enough_qubits() {
+    let mut qc = QuantumCircuit::new(2, 2);
+    assert_eq!(
+        qc.rccx(0, 1, 2),
+        Err(QiskitError::QubitOutOfRange {
+            qubit: 2,
+            num_qubits: 2
+        })
+    );
+    assert_eq!(
+        qc.rcccx(0, 1, 2, 3),
+        Err(QiskitError::QubitOutOfRange {
+            qubit: 2,
+            num_qubits: 2
+        })
+    );
+
     let mut qc = QuantumCircuit::new(3, 3);
-    assert_eq!(qc.rccx(0, 1, 2), QiskitError::Success);
-    assert_eq!(qc.rcccx(0, 1, 2, 3), QiskitError::MismatchedQubits);
-}
+    assert_eq!(qc.rccx(0, 1, 2), Ok(()));
+    assert_eq!(
+        qc.rcccx(0, 1, 2, 3),
+        Err(QiskitError::QubitOutOfRange {
+            qubit: 3,
+            num_qubits: 3
+        })
+    );
 
-#[test]
-fn test_too_few_qubits_4() {
     let mut qc = QuantumCircuit::new(4, 4);
-    assert_eq!(qc.rcccx(0, 1, 2, 3), QiskitError::Success);
+    assert_eq!(qc.rcccx(0, 1, 2, 3), Ok(()));
 }
 
 #[test]
-fn test_invalid_qubit_index() {
+fn gates_reject_absurd_qubit_indices() {
+    let expected = Err(QiskitError::QubitOutOfRange {
+        qubit: u32::MAX,
+        num_qubits: 5,
+    });
     let mut qc = QuantumCircuit::new(5, 0);
-    assert_eq!(qc.id(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.x(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.y(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.z(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.h(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.s(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sx(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sdg(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.sxdg(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.t(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.tdg(u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.u(1., 1., 1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rx(1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ry(1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rz(1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.p(1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.r(1., 1., u32::MAX), QiskitError::MismatchedQubits);
-    assert_eq!(qc.dcx(u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ecr(u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.iswap(u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rxx(1., u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.ryy(1., u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzz(1., u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rzx(1., u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.cx(u32::MAX, 1), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rccx(u32::MAX, 1, 2), QiskitError::MismatchedQubits);
-    assert_eq!(qc.rcccx(u32::MAX, 1, 2, 3), QiskitError::MismatchedQubits);
+    for gate in SINGLE_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, u32::MAX), expected);
+    }
+    for gate in TWO_QUBIT_GATES {
+        assert_eq!(gate(&mut qc, u32::MAX, 1), expected);
+    }
+    for gate in SINGLE_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, u32::MAX), expected);
+    }
+    for gate in TWO_QUBIT_PARAM_GATES {
+        assert_eq!(gate(&mut qc, 1.0, u32::MAX, 1), expected);
+    }
+    assert_eq!(qc.u(1.0, 1.0, 1.0, u32::MAX), expected);
+    assert_eq!(qc.r(1.0, 1.0, u32::MAX), expected);
+    assert_eq!(qc.rccx(u32::MAX, 1, 2), expected);
+    assert_eq!(qc.rcccx(u32::MAX, 1, 2, 3), expected);
+}
+
+#[test]
+fn duplicate_qubits_are_rejected() {
+    let mut qc = QuantumCircuit::new(2, 0);
+    assert_eq!(qc.cx(1, 1), Err(QiskitError::DuplicateQubit { qubit: 1 }));
+    assert_eq!(qc.rccx(0, 0, 1), Err(QiskitError::DuplicateQubit { qubit: 0 }));
+}
+
+#[test]
+fn measure_validates_indices() {
+    let mut qc = QuantumCircuit::new(1, 1);
+    assert_eq!(
+        qc.measure(1, 0),
+        Err(QiskitError::QubitOutOfRange {
+            qubit: 1,
+            num_qubits: 1
+        })
+    );
+    assert_eq!(
+        qc.measure(0, 1),
+        Err(QiskitError::ClbitOutOfRange {
+            clbit: 1,
+            num_clbits: 1
+        })
+    );
+    assert_eq!(qc.measure(0, 0), Ok(()));
+}
+
+#[test]
+fn error_is_human_readable() {
+    let err = QiskitError::QubitOutOfRange {
+        qubit: 3,
+        num_qubits: 2,
+    };
+    assert_eq!(
+        err.to_string(),
+        "qubit index 3 is out of range for a circuit with 2 qubit(s)"
+    );
+}
+
+#[test]
+fn circuit_is_cloneable() {
+    let mut qc = QuantumCircuit::new(2, 2);
+    qc.h(0).unwrap();
+    qc.cx(0, 1).unwrap();
+    let copy = qc.clone();
+    assert_eq!(copy.num_qubits(), 2);
+    assert_eq!(copy.num_instructions(), 2);
 }

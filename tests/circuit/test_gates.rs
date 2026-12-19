@@ -10,7 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use qiskit_rs::{QiskitError, QuantumCircuit};
+use qiskit_rs::QuantumCircuit;
 
 #[test]
 fn test_single_qubit_gates() {
@@ -31,7 +31,7 @@ fn test_single_qubit_gates() {
     for gate in gate_funcs {
         let mut qc = QuantumCircuit::new(1, 0);
         let ret = gate(&mut qc, 0);
-        assert_eq!(ret, QiskitError::Success);
+        assert!(ret.is_ok(), "expected success, got {ret:?}");
     }
 }
 
@@ -47,7 +47,7 @@ fn test_two_qubit_gates() {
     for gate in gate_funcs {
         let mut qc = QuantumCircuit::new(2, 0);
         let ret = gate(&mut qc, 0, 1);
-        assert_eq!(ret, QiskitError::Success);
+        assert!(ret.is_ok(), "expected success, got {ret:?}");
     }
 }
 
@@ -63,6 +63,6 @@ fn test_single_param_gates() {
     for gate in gate_funcs {
         let mut qc = QuantumCircuit::new(1, 0);
         let ret = gate(&mut qc, 0.0, 0);
-        assert_eq!(ret, QiskitError::Success);
+        assert!(ret.is_ok(), "expected success, got {ret:?}");
     }
 }
