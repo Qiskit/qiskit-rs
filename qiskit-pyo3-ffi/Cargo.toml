@@ -2,11 +2,19 @@
 name = "qiskit-pyo3-ffi"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.85"
 license = "Apache-2.0"
+readme = "README.md"
 homepage = "https://www.ibm.com/quantum/qiskit"
 repository = "https://github.com/Qiskit/qiskit-rs"
 description = "Raw bindings to the Qiskit C FFI accessed through the Python-space 'qiskit' package"
+keywords = ["quantum", "quantum-computing", "qiskit", "python", "c"]
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE.txt",
+    "src/**/*.rs",
+]
 
 # Forcibly exclude this from any containing workspace.
 [workspace]
@@ -16,10 +24,10 @@ name = "qiskit_pyo3_ffi"
 doctest = false  # the upstream docs cannot be tested properly because they depend on private macros
 
 [dependencies]
-pyo3.version = ">=0.22,<=0.30"
+pyo3.version = ">=0.27,<=0.30"
 num-complex.version = "0.4"
 
 [dev-dependencies]
 # The tests run standalone so PyO3 needs to initialize a Python interpreter
 # whenever we call Python::attach
-pyo3 = { version = ">=0.22,<=0.30", features = ["auto-initialize"] }
+pyo3 = { version = ">=0.27,<=0.30", features = ["auto-initialize"] }
