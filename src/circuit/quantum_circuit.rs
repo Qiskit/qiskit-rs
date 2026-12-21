@@ -10,21 +10,31 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{collections::BTreeSet, ffi::CStr};
+use std::ffi::CStr;
 
 use qiskit_sys::{QkParam, qk_circuit_gate};
 
-use crate::QiskitError;
+use crate::{QiskitError, check_exit_code};
 
 use super::registers::{ClassicalRegister, QuantumRegister};
 
 /// The core representation of a quantum circuit.
+///
+/// Gate methods check their arguments before calling into libqiskit: every
+/// qubit index must be in `0..num_qubits()` and must not repeat within one
+/// gate. Bad arguments come back as [`QiskitError::QubitOutOfRange`] or
+/// [`QiskitError::DuplicateQubit`]. Multi-qubit gates take qubits in the same
+/// order as the C API, e.g. `cx(control, target)`.
 pub struct QuantumCircuit {
     circuit: *mut qiskit_sys::QkCircuit,
 }
 
 impl QuantumCircuit {
     /// Create a new quantum circuit.
+    ///
+    /// # Panics
+    ///
+    /// Panics if libqiskit fails to allocate memory for the circuit.
     ///
     /// # Example
     ///
@@ -36,10 +46,15 @@ impl QuantumCircuit {
     /// let qc = QuantumCircuit::new(10, 10);
     /// ```
     pub fn new(num_qubits: u32, num_clbits: u32) -> QuantumCircuit {
-        let qc: *mut qiskit_sys::QkCircuit =
+        let circuit: *mut qiskit_sys::QkCircuit =
             unsafe { qiskit_sys::qk_circuit_new(num_qubits, num_clbits) };
-        QuantumCircuit { circuit: qc }
+        assert!(
+            !circuit.is_null(),
+            "libqiskit failed to allocate memory for a QuantumCircuit"
+        );
+        QuantumCircuit { circuit }
     }
+
     /// Return the number of qubits in a QuantumCircuit.
     ///
     /// # Example
@@ -47,12 +62,13 @@ impl QuantumCircuit {
     /// ```
     /// use qiskit_rs::circuit::QuantumCircuit;
     ///
-    /// let mut qc = QuantumCircuit::new(10, 10);
+    /// let qc = QuantumCircuit::new(10, 10);
     /// let n = qc.num_qubits();
     /// ```
-    pub fn num_qubits(&mut self) -> u32 {
+    pub fn num_qubits(&self) -> u32 {
         unsafe { qiskit_sys::qk_circuit_num_qubits(self.circuit) }
     }
+
     /// Return the number of classical bits in a QuantumCircuit.
     ///
     /// # Example
@@ -60,106 +76,85 @@ impl QuantumCircuit {
     /// ```
     /// use qiskit_rs::circuit::QuantumCircuit;
     ///
-    /// let mut qc = QuantumCircuit::new(10, 10);
+    /// let qc = QuantumCircuit::new(10, 10);
     /// let n = qc.num_clbits();
     /// ```
-    pub fn num_clbits(&mut self) -> u32 {
+    pub fn num_clbits(&self) -> u32 {
         unsafe { qiskit_sys::qk_circuit_num_clbits(self.circuit) }
+    }
+
+    /// Check that every qubit index is a qubit of this circuit and that no
+    /// index appears twice.
+    fn check_qubits(&self, qubits: &[u32]) -> Result<(), QiskitError> {
+        let num_qubits = self.num_qubits();
+        for (position, &qubit) in qubits.iter().enumerate() {
+            if qubit >= num_qubits {
+                return Err(QiskitError::QubitOutOfRange { qubit, num_qubits });
+            }
+            if qubits[..position].contains(&qubit) {
+                return Err(QiskitError::DuplicateQubit { qubit });
+            }
+        }
+        Ok(())
     }
 
     /// Apply a [QkGate] to the circuit.
     ///
     /// # Safety
     ///
-    /// The caller must ensure that all qubit indices are less than num_qubits()
-    /// and that no invalid combination of qubit indices is used.
-    /// For example, [cx] can not use the same qubit index
-    /// for both control and target qubit.
-    ///
-    /// The caller must also ensure that the correct number of parameters is passed
-    /// for the [QkGate] used.
+    /// The caller must ensure that the correct number of parameters is passed
+    /// for the [QkGate] used. Qubit indices are validated by this function.
     unsafe fn gate(
         &mut self,
         gate: qiskit_sys::QkGate,
         qubits: &[u32],
         params: &[f64],
-    ) -> QiskitError {
-        let retval = if params.is_empty() {
-            unsafe { qk_circuit_gate(self.circuit, gate, qubits.as_ptr(), std::ptr::null()) }
+    ) -> Result<(), QiskitError> {
+        self.check_qubits(qubits)?;
+        let params_ptr = if params.is_empty() {
+            std::ptr::null()
         } else {
-            unsafe { qk_circuit_gate(self.circuit, gate, qubits.as_ptr(), params.as_ptr()) }
+            params.as_ptr()
         };
-        retval.into()
-    }
-
-    /// Check if all qubit indices are unique.
-    fn unique_qubits_check(&self, qubits: &[u32]) -> bool {
-        qubits.iter().collect::<BTreeSet<_>>().len() == qubits.len()
-    }
-
-    /// Check if all qubits are within the range of the circuit.
-    ///
-    /// Mutable as `num_qubits()` takes a mutable reference.
-    fn qubits_in_range_check(&mut self, qubits: &[u32]) -> bool {
-        qubits.iter().all(|q| q < &self.num_qubits())
+        let code = unsafe { qk_circuit_gate(self.circuit, gate, qubits.as_ptr(), params_ptr) };
+        check_exit_code(code)
     }
 
     /// Apply a double-CNOT gate.
-    pub fn dcx(&mut self, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn dcx(&mut self, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_DCX, &[qubit1, qubit2], &[]) }
     }
 
     /// Apply an echoed cross-resonance gate.
-    pub fn ecr(&mut self, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn ecr(&mut self, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_ECR, &[qubit1, qubit2], &[]) }
     }
+
     /// Apply a Hadamard gate.
-    pub fn h(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn h(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_H, &[qubit], &[]) }
     }
+
     /// Apply an Identity gate.
-    pub fn id(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn id(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_I, &[qubit], &[]) }
     }
+
     /// Apply an iSWAP gate.
-    pub fn iswap(&mut self, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn iswap(&mut self, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_ISwap, &[qubit1, qubit2], &[]) }
     }
+
     /// Apply a Phase gate, a single-qubit rotation about the Z axis.
-    pub fn p(&mut self, theta: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn p(&mut self, theta: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_Phase, &[qubit], &[theta]) }
     }
-    /// Apply an RGate
-    pub fn r(&mut self, theta: f64, phi: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+
+    /// Apply an RGate.
+    pub fn r(&mut self, theta: f64, phi: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_R, &[qubit], &[theta, phi]) }
     }
+
     /// Apply a simplified 3-controlled Toffoli gate.
     pub fn rcccx(
         &mut self,
@@ -167,13 +162,16 @@ impl QuantumCircuit {
         control_qubit2: u32,
         control_qubit3: u32,
         target_qubit: u32,
-    ) -> QiskitError {
-        let qubits = &[control_qubit1, control_qubit2, control_qubit3, target_qubit];
-        if !self.unique_qubits_check(qubits) || !self.qubits_in_range_check(qubits) {
-            return QiskitError::MismatchedQubits;
+    ) -> Result<(), QiskitError> {
+        unsafe {
+            self.gate(
+                qiskit_sys::QkGate_QkGate_RC3X,
+                &[control_qubit1, control_qubit2, control_qubit3, target_qubit],
+                &[],
+            )
         }
-        unsafe { self.gate(qiskit_sys::QkGate_QkGate_RC3X, qubits, &[]) }
     }
+
     /// Apply a simplified Toffoli gate.
     ///
     /// # Arguments
@@ -188,21 +186,24 @@ impl QuantumCircuit {
     /// use qiskit_rs::circuit::QuantumCircuit;
     /// use std::f64::consts::PI;
     ///
-    /// let mut qc = QuantumCircuit::new(1, 1);
-    /// qc.rx(PI / 2.0, 0);
+    /// let mut qc = QuantumCircuit::new(3, 3);
+    /// qc.rccx(0, 1, 2).unwrap();
     /// ```
     pub fn rccx(
         &mut self,
         control_qubit1: u32,
         control_qubit2: u32,
         target_qubit: u32,
-    ) -> QiskitError {
-        let qubits = &[control_qubit1, control_qubit2, target_qubit];
-        if !self.unique_qubits_check(qubits) || !self.qubits_in_range_check(qubits) {
-            return QiskitError::MismatchedQubits;
+    ) -> Result<(), QiskitError> {
+        unsafe {
+            self.gate(
+                qiskit_sys::QkGate_QkGate_RCCX,
+                &[control_qubit1, control_qubit2, target_qubit],
+                &[],
+            )
         }
-        unsafe { self.gate(qiskit_sys::QkGate_QkGate_RCCX, qubits, &[]) }
     }
+
     /// Apply a single-qubit rotation about the X axis.
     ///
     /// # Arguments
@@ -217,14 +218,12 @@ impl QuantumCircuit {
     /// use std::f64::consts::PI;
     ///
     /// let mut qc = QuantumCircuit::new(1, 1);
-    /// qc.rx(PI / 2.0, 0);
+    /// qc.rx(PI / 2.0, 0).unwrap();
     /// ```
-    pub fn rx(&mut self, theta: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn rx(&mut self, theta: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RX, &[qubit], &[theta]) }
     }
+
     /// Apply a 2-qubit rotation about XX.
     ///
     /// # Arguments
@@ -240,135 +239,89 @@ impl QuantumCircuit {
     /// use std::f64::consts::PI;
     ///
     /// let mut qc = QuantumCircuit::new(2, 2);
-    /// qc.rxx(PI / 2.0, 0, 1);
+    /// qc.rxx(PI / 2.0, 0, 1).unwrap();
     /// ```
-    pub fn rxx(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn rxx(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RXX, &[qubit1, qubit2], &[theta]) }
     }
 
     /// Apply a single-qubit rotation about the Y axis.
-    pub fn ry(&mut self, theta: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn ry(&mut self, theta: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RY, &[qubit], &[theta]) }
     }
+
     /// Apply a 2-qubit rotation about YY.
-    pub fn ryy(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn ryy(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RYY, &[qubit1, qubit2], &[theta]) }
     }
+
     /// Apply a single-qubit rotation about the Z axis.
-    pub fn rz(&mut self, phi: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn rz(&mut self, phi: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RZ, &[qubit], &[phi]) }
     }
+
     /// Apply a 2-qubit rotation about ZX.
-    pub fn rzx(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn rzx(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RZX, &[qubit1, qubit2], &[theta]) }
     }
-    /// Apply a 2-qubit rotation about ZX.
-    pub fn rzz(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[qubit1, qubit2])
-            || !self.qubits_in_range_check(&[qubit1, qubit2])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+
+    /// Apply a 2-qubit rotation about ZZ.
+    pub fn rzz(&mut self, theta: f64, qubit1: u32, qubit2: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_RZZ, &[qubit1, qubit2], &[theta]) }
     }
+
     /// Apply a single qubit S gate.
-    pub fn s(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn s(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_S, &[qubit], &[]) }
     }
+
     /// Apply a single qubit S-adjoint gate.
-    pub fn sdg(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn sdg(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_Sdg, &[qubit], &[]) }
     }
+
     /// Apply a single-qubit Sqrt(X) gate.
-    pub fn sx(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn sx(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_SX, &[qubit], &[]) }
     }
+
     /// Apply an inverse single-qubit Sqrt(X) gate.
-    pub fn sxdg(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn sxdg(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_SXdg, &[qubit], &[]) }
     }
+
     /// Apply a single qubit T gate.
-    pub fn t(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn t(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_T, &[qubit], &[]) }
     }
+
     /// Apply a single qubit T-adjoint gate.
-    pub fn tdg(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn tdg(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_Tdg, &[qubit], &[]) }
     }
+
     /// Apply a generic single-qubit rotation.
-    pub fn u(&mut self, theta: f64, phi: f64, lam: f64, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn u(&mut self, theta: f64, phi: f64, lam: f64, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_U, &[qubit], &[theta, phi, lam]) }
     }
+
     /// Apply a single-qubit Pauli-X gate.
-    pub fn x(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn x(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_X, &[qubit], &[]) }
     }
+
     /// Apply a single-qubit Pauli-Y gate.
-    pub fn y(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn y(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_Y, &[qubit], &[]) }
     }
+
     /// Apply a single-qubit Pauli-Z gate.
-    pub fn z(&mut self, qubit: u32) -> QiskitError {
-        if qubit >= self.num_qubits() {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn z(&mut self, qubit: u32) -> Result<(), QiskitError> {
         unsafe { self.gate(qiskit_sys::QkGate_QkGate_Z, &[qubit], &[]) }
     }
+
     /// Apply a controlled-X gate.
-    pub fn cx(&mut self, control_qubit: u32, target_qubit: u32) -> QiskitError {
-        if !self.unique_qubits_check(&[control_qubit, target_qubit])
-            || !self.qubits_in_range_check(&[control_qubit, target_qubit])
-        {
-            return QiskitError::MismatchedQubits;
-        }
+    pub fn cx(&mut self, control_qubit: u32, target_qubit: u32) -> Result<(), QiskitError> {
         unsafe {
             self.gate(
                 qiskit_sys::QkGate_QkGate_CX,
@@ -377,21 +330,51 @@ impl QuantumCircuit {
             )
         }
     }
+
     /// Measure a qubit in the Z basis into a classical bit.
-    pub fn measure(&mut self, qubit: u32, clbit: u32) -> QiskitError {
-        let retval = unsafe { qiskit_sys::qk_circuit_measure(self.circuit, qubit, clbit) };
-        retval.into()
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `qubit` is not a qubit of the circuit or if `clbit`
+    /// is not a classical bit of the circuit.
+    pub fn measure(&mut self, qubit: u32, clbit: u32) -> Result<(), QiskitError> {
+        self.check_qubits(&[qubit])?;
+        let num_clbits = self.num_clbits();
+        if clbit >= num_clbits {
+            return Err(QiskitError::ClbitOutOfRange { clbit, num_clbits });
+        }
+        let code = unsafe { qiskit_sys::qk_circuit_measure(self.circuit, qubit, clbit) };
+        check_exit_code(code)
     }
+
     /// Add a quantum register to the circuit.
-    pub fn add_quantum_register(&mut self, register: QuantumRegister) {
+    ///
+    /// The circuit keeps its own copy of the register; the caller retains
+    /// ownership of `register`.
+    ///
+    /// This is a no-op if the register name is already used in the circuit or
+    /// if adding the register would exceed the maximum number of qubits
+    /// supported by libqiskit. The Qiskit C API does not report these
+    /// conditions.
+    pub fn add_quantum_register(&mut self, register: &QuantumRegister) {
         unsafe { qiskit_sys::qk_circuit_add_quantum_register(self.circuit, register.register) };
     }
+
     /// Add a classical register to the circuit.
-    pub fn add_classical_register(&mut self, register: ClassicalRegister) {
+    ///
+    /// The circuit keeps its own copy of the register; the caller retains
+    /// ownership of `register`.
+    ///
+    /// This is a no-op if the register name is already used in the circuit or
+    /// if adding the register would exceed the maximum number of classical
+    /// bits supported by libqiskit. The Qiskit C API does not report these
+    /// conditions.
+    pub fn add_classical_register(&mut self, register: &ClassicalRegister) {
         unsafe { qiskit_sys::qk_circuit_add_classical_register(self.circuit, register.register) };
     }
-    /// Create a deepcopy of the circuit.
-    pub fn copy(&mut self) -> QuantumCircuit {
+
+    /// Create a deep copy of the circuit.
+    pub fn copy(&self) -> QuantumCircuit {
         QuantumCircuit {
             circuit: unsafe { qiskit_sys::qk_circuit_copy(self.circuit) },
         }
@@ -410,6 +393,12 @@ impl QuantumCircuit {
             circuit: self,
             index: 0,
         }
+    }
+}
+
+impl Clone for QuantumCircuit {
+    fn clone(&self) -> Self {
+        self.copy()
     }
 }
 

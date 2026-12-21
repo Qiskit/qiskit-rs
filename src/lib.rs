@@ -76,5 +76,5 @@ mod qiskit;
 pub mod quantum_info;
 
 pub use circuit::{ClassicalRegister, QuantumCircuit, QuantumRegister};
-pub use qiskit::{Complex64, QiskitError};
+pub use qiskit::{Complex64, QiskitError, check_exit_code};
 pub use quantum_info::{BitTerm, Observable};
