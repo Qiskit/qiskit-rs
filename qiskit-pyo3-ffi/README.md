@@ -28,7 +28,10 @@ in Rust, or construct them in Rust and pass them back to Python.
 > be queried by [`qk_api_version`](https://quantum.cloud.ibm.com/docs/en/api/qiskit-c/version#qk_api_version),
 > see below for an example.
 
-Releases of `qiskit-pyo3-ffi` are not directly coupled to a release of [Qiskit](https://github.com/Qiskit/qiskit).
+Minor versions of `qiskit-pyo3-ffi` are directly coupled to a minor version of [Qiskit](https://github.com/Qiskit/qiskit), for example,
+`qiskit-pyo3-ffi v0.1` exposes the C API of `qiskit v2.6`. Patch releases are reserved for fixes in the individual packages.
+Note that `qiskit-pyo3-ffi` does currently not automatically generate a new release for each Qiskit release and the latest version
+might always be up to date. 
 Further, only definitions can be definitions can be used that are available in the local `qiskit` package. 
 It is undefined behavior to attempt and use definitions that are 
 available in the `qiskit-pyo3-ffi` crate which do not exist in the local `qiskit` version.
